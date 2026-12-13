@@ -87,7 +87,7 @@ export const RegistryStatsSchema = z.object({
   totalSkills: z.number().int().nonnegative(),
   totalDownloads: z.number().int().nonnegative(),
   totalAuthors: z.number().int().nonnegative(),
-  categories: z.record(z.number().int().nonnegative()),
+  categories: z.record(z.string(), z.number().int().nonnegative()),
 });
 
 // ============================================
