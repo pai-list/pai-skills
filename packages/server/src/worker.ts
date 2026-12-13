@@ -266,7 +266,7 @@ const PAGE_HTML = `<!doctype html>
 <title>Pi Network Agentic Skills Hub — skills.axiomid.app</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@300;400;500;600;700;800&family=Noto+Sans+Arabic:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
   :root {
     --bg-base: #020617;
@@ -278,8 +278,16 @@ const PAGE_HTML = `<!doctype html>
     --accent-emerald: #00ff88;
     --accent-cyan: #00f0ff;
     --accent-purple: #a855f7;
-    --font-sans: 'Inter', system-ui, sans-serif;
+    --font-sans: 'Inter', 'Noto Sans Arabic', 'Noto Sans SC', 'Noto Sans Devanagari', system-ui, sans-serif;
     --font-mono: 'Fira Code', monospace;
+  }
+
+  body.aura-embed header {
+    display: none;
+  }
+
+  body.aura-embed main {
+    padding-top: 1.25rem;
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -636,11 +644,11 @@ function copyMcpConfig() {
   });
 }
 
-function toggleLanguage() {
-  const order = { en: 'ar', ar: 'zh', zh: 'hi', hi: 'en' };
-  currentLang = order[currentLang] ?? 'en';
+function applyLanguage(nextLang) {
+  currentLang = i18n[nextLang] ? nextLang : 'en';
+  document.documentElement.lang = currentLang;
   document.documentElement.dir = currentLang === 'ar' ? 'rtl' : 'ltr';
-  const label = { en: 'العربية AR', ar: '中文 ZH', zh: 'हिंदी HI', hi: 'EN English' };
+  const label = { en: 'AR / العربية', ar: '中文 ZH', zh: 'हिंदी HI', hi: 'EN / English' };
   const toggle = document.getElementById('lang-toggle');
   if (toggle) toggle.textContent = label[currentLang];
   const t = i18n[currentLang];
@@ -653,6 +661,37 @@ function toggleLanguage() {
   document.getElementById('copy-btn').textContent = t.copyBtn;
   document.getElementById('footer-text').textContent = t.footerText;
 }
+
+function toggleLanguage() {
+  const order = { en: 'ar', ar: 'zh', zh: 'hi', hi: 'en' };
+  applyLanguage(order[currentLang] || 'en');
+}
+
+(function initAuraEmbed() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('embed') === 'aura' || window.self !== window.top) {
+      document.body.classList.add('aura-embed');
+    }
+  } catch (e) {
+    document.body.classList.add('aura-embed');
+  }
+  window.addEventListener('message', function(event) {
+    if (!event.data || event.data.type !== 'AURA_LANG_CHANGE') return;
+    if (event.origin) {
+      try {
+        const host = new URL(event.origin).hostname.toLowerCase();
+        const trusted = host === 'axiomid.app' || host === 'www.axiomid.app' || host.endsWith('.axiomid.app') || host === 'localhost' || host === '127.0.0.1';
+        if (!trusted) return;
+      } catch (e) {
+        return;
+      }
+    }
+    if (typeof event.data.lang === 'string') {
+      applyLanguage(event.data.lang);
+    }
+  });
+})();
 
 renderSkills();
 </script>
