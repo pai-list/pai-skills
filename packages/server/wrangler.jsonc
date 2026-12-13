@@ -14,5 +14,12 @@
       "binding": "MEMORY",
       "id": "c525aab388054c57ba586bfcc907a795"
     }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB_SKILLS",
+      "database_name": "pai-skills",
+      "database_id": "d4608dae-ca25-450c-93f8-92e3c7136073"
+    }
   ]
 }
