@@ -6,6 +6,7 @@ const VERSION = "1.0.0";
 
 interface Env {
   MEMORY?: KVNamespace;
+  DB_SKILLS?: D1Database;
   MCP_AUTH_TOKEN?: string;
 }
 
@@ -742,15 +743,165 @@ const MCP_TOOLS = PI_NETWORK_SKILLS.map((skill) => ({
   inputSchema: MCP_TOOL_SCHEMAS[skill.name] ?? { type: "object", additionalProperties: true },
 }));
 
+async function ensureSkillStatsTable(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      "CREATE TABLE IF NOT EXISTS skill_stats (skill_id TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, last_invoked_at TEXT)"
+    )
+    .run();
+}
+
+async function getSkillStatsMap(env: Env): Promise<Record<string, { calls: number; errors: number; lastInvokedAt: string | null }>> {
+  const stats: Record<string, { calls: number; errors: number; lastInvokedAt: string | null }> = {};
+  if (env.DB_SKILLS) {
+    try {
+      await ensureSkillStatsTable(env.DB_SKILLS);
+      const rows = await env.DB_SKILLS
+        .prepare("SELECT skill_id, calls, errors, last_invoked_at FROM skill_stats")
+        .all<{ skill_id: string; calls: number; errors: number; last_invoked_at: string | null }>();
+      for (const row of rows.results ?? []) {
+        stats[row.skill_id] = {
+          calls: Number(row.calls ?? 0),
+          errors: Number(row.errors ?? 0),
+          lastInvokedAt: row.last_invoked_at ?? null,
+        };
+      }
+      return stats;
+    } catch {
+      // Fallback to KV
+    }
+  }
+  if (env.MEMORY) {
+    try {
+      const raw = await env.MEMORY.get("skills:stats");
+      if (raw) {
+        return JSON.parse(raw) as Record<string, { calls: number; errors: number; lastInvokedAt: string | null }>;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return stats;
+}
+
+async function incrementSkillStat(env: Env, skillId: string, isError = false): Promise<{ calls: number; errors: number; lastInvokedAt: string }> {
+  const now = new Date().toISOString();
+  if (env.DB_SKILLS) {
+    try {
+      await ensureSkillStatsTable(env.DB_SKILLS);
+      await env.DB_SKILLS
+        .prepare(
+          "INSERT INTO skill_stats (skill_id, calls, errors, last_invoked_at) VALUES (?, ?, ?, ?) ON CONFLICT(skill_id) DO UPDATE SET calls = calls + ?, errors = errors + ?, last_invoked_at = ?"
+        )
+        .bind(skillId, isError ? 0 : 1, isError ? 1 : 0, now, isError ? 0 : 1, isError ? 1 : 0, now)
+        .run();
+      const row = await env.DB_SKILLS
+        .prepare("SELECT calls, errors, last_invoked_at FROM skill_stats WHERE skill_id = ?")
+        .bind(skillId)
+        .first<{ calls: number; errors: number; last_invoked_at: string }>();
+      if (row) {
+        return {
+          calls: Number(row.calls ?? 0),
+          errors: Number(row.errors ?? 0),
+          lastInvokedAt: row.last_invoked_at ?? now,
+        };
+      }
+    } catch {
+      // Fallback to KV
+    }
+  }
+  const all = await getSkillStatsMap(env);
+  const current = all[skillId] ?? { calls: 0, errors: 0, lastInvokedAt: null };
+  const next = {
+    calls: current.calls + (isError ? 0 : 1),
+    errors: current.errors + (isError ? 1 : 0),
+    lastInvokedAt: now,
+  };
+  all[skillId] = next;
+  if (env.MEMORY) {
+    try {
+      await env.MEMORY.put("skills:stats", JSON.stringify(all));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          ...SECURITY_HEADERS,
+        },
+      });
+    }
     if (url.pathname === "/health") {
       return json({
         name: SERVER_NAME,
         version: VERSION,
         status: "live",
         endpoint: "https://skills.axiomid.app",
+      });
+    }
+    if (url.pathname === "/api/skills" && request.method === "GET") {
+      const statsMap = await getSkillStatsMap(env);
+      const skills = [...PI_NETWORK_SKILLS, ...AI_AGENTIC_SKILLS].map((s) => {
+        const stat = statsMap[s.name] ?? { calls: 0, errors: 0, lastInvokedAt: null };
+        return {
+          ...s,
+          calls: stat.calls,
+          errors: stat.errors,
+          lastInvokedAt: stat.lastInvokedAt,
+        };
+      });
+      return json({
+        service: SERVER_NAME,
+        version: VERSION,
+        total: skills.length,
+        skills,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    if (url.pathname === "/api/telemetry" && request.method === "GET") {
+      const statsMap = await getSkillStatsMap(env);
+      const skills = [...PI_NETWORK_SKILLS, ...AI_AGENTIC_SKILLS].map((s) => {
+        const stat = statsMap[s.name] ?? { calls: 0, errors: 0, lastInvokedAt: null };
+        return {
+          name: s.name,
+          category: s.category,
+          calls: stat.calls,
+          errors: stat.errors,
+          lastInvokedAt: stat.lastInvokedAt,
+        };
+      });
+      const totalCalls = skills.reduce((sum, s) => sum + s.calls, 0);
+      const totalErrors = skills.reduce((sum, s) => sum + s.errors, 0);
+      return json({
+        service: SERVER_NAME,
+        totalCalls,
+        totalErrors,
+        skills,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    if (url.pathname.startsWith("/api/skills/") && url.pathname.endsWith("/invoke") && request.method === "POST") {
+      const skillId = decodeURIComponent(url.pathname.slice("/api/skills/".length, -"/invoke".length));
+      const found = [...PI_NETWORK_SKILLS, ...AI_AGENTIC_SKILLS].find((s) => s.name === skillId);
+      if (!found) {
+        return json({ error: `Skill not found: ${skillId}` }, 404);
+      }
+      const stat = await incrementSkillStat(env, found.name, false);
+      return json({
+        skill: found.name,
+        status: "invoked",
+        ...stat,
       });
     }
     if (url.pathname === "/llms.txt" || url.pathname === "/llm.txt") {
