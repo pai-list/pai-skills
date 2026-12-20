@@ -15,7 +15,13 @@
     "prettier-plugin-tailwindcss": "^0.5.0",
     "turbo": "^2.0.0",
     "typescript": "^5",
+    "vite": "^6.0.0",
     "vitest": "^4.1.11"
+  },
+  "pnpm": {
+    "overrides": {
+      "vite": "^6.0.0"
+    }
   },
   "engines": {
     "node": ">=20.0.0"
